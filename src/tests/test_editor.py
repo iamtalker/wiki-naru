@@ -545,6 +545,9 @@ def main():
         assert ed2.panels[0].combo.get() == "도쿠위키" and ed2.panels[1].combo.get().startswith("◉")
         assert ed2.size == want_size
         assert root2.geometry().startswith("980x620"), root2.geometry()
+        # 창이 화면 밖으로 살짝 나간 위치("+-3")나 끝에서 잰 위치("-3")도 읽는다
+        for g in ("980x620+-3+30", "980x620+40+-3", "980x620-3+30", "980x620+40-3", "980x620--3+30"):
+            assert ed2.saved_geometry({"geometry": g}) == g, g
         # 저장된 값이 이상해도 죽지 않고 기본값으로
         ed2.dirty = False
         editor.save_settings({"left": "엉뚱", "right": None, "geometry": "9999x9999+99999+99999", "size": "abc"})

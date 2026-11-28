@@ -1263,8 +1263,11 @@ def run_gui(argv=None, loop=True):
             g = st.get("geometry")
             m = re.fullmatch(r"(\d+)x(\d+)([+-]-?\d+)([+-]-?\d+)", g) if isinstance(g, str) else None
             if m:
-                w, h, x, y = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
+                w, h = int(m.group(1)), int(m.group(2))
                 sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+                # Tk 표기: "+-3" 은 왼쪽(위)에서 -3, "-3" 은 오른쪽(아래) 끝에서 3
+                x, y = (int(v[1:]) if v[0] == "+" else screen - size - int(v[1:])
+                        for v, screen, size in ((m.group(3), sw, w), (m.group(4), sh, h)))
                 if w >= 600 and h >= 400 and w <= sw + 20 and h <= sh + 20 and -w + 120 < x < sw - 120 and -20 < y < sh - 80:
                     return g
             return "1240x740"
