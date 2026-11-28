@@ -18,6 +18,15 @@
 """
 
 
+MAX_SPAN = 1000      # 표 칸 합치기의 상한(너무 큰 값은 빈 칸을 수억 개 만들어 멈추거나 메모리가 바닥난다)
+MAX_NESTING = 40     # 인용·접기·목록 등이 겹치는 상한(그보다 깊으면 재귀가 넘친다)
+
+
+def span(digits):
+    """colspan·rowspan 글자 → 1 ~ MAX_SPAN."""
+    return MAX_SPAN if len(digits) > 6 else max(1, min(int(digits), MAX_SPAN))
+
+
 class Doc:
     __slots__ = ("blocks", "cats", "redirect")
 
@@ -140,15 +149,18 @@ def build_lists(items, para):
     """[(깊이, 번호있음?, 글)] → 목록 블록들. 같은 깊이에서 번호 여부가 바뀌면 새 목록을 시작한다.
     para(글) → 항목 첫 블록."""
     out, k = [], 0
+    depth_of = [0]   # 지금 겹친 단계(상한을 넘는 들여쓰기는 같은 단계로 본다)
 
     def build(k, depth):
         lst = ["list", items[k][1], []]
         while k < len(items) and items[k][0] >= depth:
             d, ordered, body = items[k][:3]
-            if d > depth:
+            if d > depth and depth_of[0] < MAX_NESTING:
                 subs = []
                 while k < len(items) and items[k][0] > depth:
+                    depth_of[0] += 1
                     sub, k = build(k, items[k][0])
+                    depth_of[0] -= 1
                     subs.append(sub)
                 if not lst[2]:
                     lst[2].append([])

@@ -8,7 +8,7 @@ import re
 import unicodedata
 import urllib.parse
 
-from .tree import CAT, TPL, Doc, InlineScanner, build_lists, cell_inline, merge_text, raw_fallback, text_of, video_from_link, video_label, video_url
+from .tree import CAT, MAX_NESTING, MAX_SPAN, TPL, Doc, InlineScanner, build_lists, cell_inline, merge_text, raw_fallback, text_of, video_from_link, video_label, video_url
 
 PH = "\x00"
 PH_RE = re.compile(PH + r"(\d+)" + PH)
@@ -77,6 +77,7 @@ class Reader:
         self.title = title
         self.resolve = resolve or id_to_title
         self.store = []
+        self.depth = 0
 
     def put(self, kind, node, src=""):
         self.store.append((kind, node, src))
@@ -197,7 +198,7 @@ class Reader:
             for j in range(1, len(toks) - 2, 2):
                 sep, t = toks[j], toks[j + 1].replace("\x01", "|")
                 if t == "" and cells:
-                    if "cs" in cells[-1]:
+                    if "cs" in cells[-1] and cells[-1]["cs"] < MAX_SPAN:
                         cells[-1]["cs"] += 1
                     continue
                 if t.strip() == ":::":
@@ -287,13 +288,15 @@ class Reader:
                     i += 1
                 out.extend(self.build_list(items))
                 continue
-            if ln.startswith(">"):
+            if ln.startswith(">") and self.depth < MAX_NESTING:
                 flush()
                 buf = []
                 while i < n and lines[i].startswith(">"):
                     buf.append(re.sub(r"^>+\s?", "", lines[i]))
                     i += 1
+                self.depth += 1
                 out.append(["quote", self.blocks("\n".join(buf))])
+                self.depth -= 1
                 continue
             if re.match(r"^( {2,}|\t)\S", ln):
                 flush()

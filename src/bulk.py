@@ -143,7 +143,15 @@ class Archive:
             return f.read()
 
     def text(self, name):
-        return self.read(name).decode("utf-8", "replace").lstrip("﻿")
+        data = self.read(name)
+        if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+            return data.decode("utf-16", "replace")
+        for enc in ("utf-8", "cp949"):   # 옛 한글 윈도에서 쓴 파일(cp949)도 깨지지 않게
+            try:
+                return data.decode(enc).lstrip("\ufeff")
+            except UnicodeDecodeError:
+                pass
+        return data.decode("utf-8", "replace").lstrip("\ufeff")
 
     def mtime_utc(self, name):
         if self.zip:
@@ -238,9 +246,11 @@ def read_dokuwiki(path, skip_default=True):
     for n in names:
         if n == "anywiki_titles.json" or n.endswith("/anywiki_titles.json"):
             try:
-                titles_map = json.loads(arc.text(n))
-            except ValueError:
-                pass
+                loaded = json.loads(arc.text(n))
+            except (ValueError, RecursionError):
+                continue
+            if isinstance(loaded, dict):
+                titles_map = {k: v for k, v in loaded.items() if isinstance(v, str)}
     ids = {}
     for n in page_names:
         rel = n[len(root):-4]
@@ -401,6 +411,13 @@ def read_opennamu(path):
         if not probe.execute("select 1 from sqlite_master where type='table' and name='data'").fetchone():
             raise ValueError("openNAMU 의 data 표가 없는 파일입니다")
         total = probe.execute("select count(*) from data").fetchone()[0]
+    except Exception:
+        probe.close()
+        if arc:
+            arc.close()
+        for d in cleanup:
+            shutil.rmtree(d, ignore_errors=True)
+        raise
     finally:
         probe.close()
 
@@ -414,11 +431,17 @@ def read_opennamu(path):
             except sqlite3.Error:
                 pass
             for title, data in db.execute("select title, data from data"):
+                if not title:
+                    skipped["제목이 없는 문서"] += 1
+                    continue
+                title = str(title)
+                if isinstance(data, bytes):
+                    data = data.decode("utf-8", "replace")
                 if title.startswith(("file:", "user:")):
                     skipped["파일·사용자 문서"] += 1
                     continue
                 d, ip, send = last.get(title, ("", "", ""))
-                yield Page(from_db_title(title), data or "", local_to_utc(d), ip, send)
+                yield Page(from_db_title(title), str(data or ""), local_to_utc(str(d or "")), ip, send)
         finally:
             db.close()
 
@@ -682,6 +705,22 @@ def write_dokuwiki(pages, media, out, fnencode="url"):
 def write_mediawiki(pages, media, out):
     from wikiconv.mediawiki import mw_title
     tmp = out + ".xml.part"
+
+    def xml(s, quote=True):   # XML 에 넣을 수 없는 제어 문자는 뺀다
+        return html.escape(CTRL.sub("", str(s)), quote=quote)
+    try:
+        n = _write_mediawiki_xml(pages, tmp, mw_title, xml)
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
+            z.write(tmp, "mediawiki-import.xml")
+            _write_media(z, media, "images/")
+            z.writestr("읽어 주세요.txt", _readme("mediawiki", n, bool(media)))
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    return n
+
+
+def _write_mediawiki_xml(pages, tmp, mw_title, xml):
     n = 0
     with open(tmp, "w", encoding="utf-8") as f:
         f.write('<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11" xml:lang="ko">\n'
@@ -691,27 +730,20 @@ def write_mediawiki(pages, media, out):
             ns = 14 if t.startswith("Category:") else 10 if t.startswith("Template:") else 0
             ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(utc_secs(p.modified))) if p.modified \
                 else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-            f.write(f"<page><title>{html.escape(t)}</title><ns>{ns}</ns><revision><timestamp>{ts}</timestamp>"
-                    f"<contributor><username>{html.escape(p.author or CREATOR)}</username></contributor>"
-                    f"<comment>{html.escape(p.summary or CREATOR + '로 옮김')}</comment>"
+            f.write(f"<page><title>{xml(t)}</title><ns>{ns}</ns><revision><timestamp>{ts}</timestamp>"
+                    f"<contributor><username>{xml(p.author or CREATOR)}</username></contributor>"
+                    f"<comment>{xml(p.summary or CREATOR + '로 옮김')}</comment>"
                     f"<model>wikitext</model><format>text/x-wiki</format>"
-                    f'<text xml:space="preserve">{html.escape(CTRL.sub("", p.text), quote=False)}</text></revision></page>\n')
+                    f'<text xml:space="preserve">{xml(p.text, False)}</text></revision></page>\n')
             n += 1
         f.write("</mediawiki>\n")
-    try:
-        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
-            z.write(tmp, "mediawiki-import.xml")
-            _write_media(z, media, "images/")
-            z.writestr("읽어 주세요.txt", _readme("mediawiki", n, bool(media)))
-    finally:
-        os.remove(tmp)
     return n
 
 
 def write_opennamu(pages, media, out):
     tmpdir = tempfile.mkdtemp(prefix="wikiconv-")
     dbpath = os.path.join(tmpdir, "data.db")
-    n = 0
+    n, db = 0, None
     try:
         db = sqlite3.connect(dbpath)
         for s in OPENNAMU_SCHEMA:
@@ -740,6 +772,8 @@ def write_opennamu(pages, media, out):
             _write_media(z, media, "images/")
             z.writestr("읽어 주세요.txt", _readme("opennamu", n, bool(media)))
     finally:
+        if db is not None:
+            db.close()   # 열려 있으면 윈도에서 임시 폴더를 지우지 못한다
         shutil.rmtree(tmpdir, ignore_errors=True)
     return n
 
@@ -771,6 +805,10 @@ def convert_archive(path, src, dst, out, progress=None, doku_fnencode="url", **k
     src, dst = norm_fmt(src), norm_fmt(dst)
     if src == dst:
         raise ValueError("읽는 형식과 만들 형식이 같습니다")
+    if not out:
+        raise ValueError("저장 위치를 정해 주세요")
+    if os.path.exists(out) and os.path.exists(path) and os.path.samefile(path, out):
+        raise ValueError("저장 위치가 원본 파일과 같습니다. 다른 이름으로 저장하세요")
     t0 = time.time()
     rep = Report()
     source = open_source(path, src, **kw)

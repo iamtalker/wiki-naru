@@ -15,9 +15,18 @@ import bulk
 
 def read_in(path):
     if path and path != "-":
-        with open(path, encoding="utf-8-sig") as f:
-            return f.read()
-    return sys.stdin.read()
+        with open(path, "rb") as f:
+            data = f.read()
+    else:
+        data = sys.stdin.buffer.read()
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        text = data.decode("utf-16")
+    else:
+        try:
+            text = data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = data.decode("cp949")   # 옛 한글 윈도 파일
+    return text.replace("\r\n", "\n")
 
 
 def main(argv=None):
@@ -77,7 +86,7 @@ def main(argv=None):
                 print(f"  파일을 찾지 못한 그림 {len(rep.media_missing)}개")
             if rep.failed:
                 print(f"  오류가 난 문서 {len(rep.failed)}개(원문 그대로 담음): " + "; ".join(rep.failed[:5]))
-    except (ValueError, OSError) as e:
+    except Exception as e:  # noqa: BLE001  (깨진 XML·압축 파일·DB 도 오류 문구로)
         print("오류: " + str(e), file=sys.stderr)
         return 1
     return 0

@@ -1,7 +1,7 @@
 """나무마크(openNAMU) 읽기·쓰기."""
 import re
 
-from .tree import CAT, VIDEOS, Doc, InlineScanner, build_lists, flatten_blocks, merge_text, raw_fallback, text_of, youtube_id
+from .tree import CAT, MAX_NESTING, VIDEOS, Doc, InlineScanner, build_lists, flatten_blocks, merge_text, raw_fallback, span, text_of, youtube_id
 
 PH = "\x00"
 PH_RE = re.compile(PH + r"(\d+)" + PH)
@@ -33,6 +33,7 @@ class Reader:
         self.title = title
         self.store = []   # 자리표시에 맡겨 둔 노드: ("i", 인라인 노드) 또는 ("b", 블록 노드)
         self.cats = []
+        self.depth = 0
 
     def put(self, kind, node, src=""):
         self.store.append((kind, node, src))
@@ -67,7 +68,12 @@ class Reader:
             if depth:
                 out.append(text[j:])
                 return "".join(out)
-            out.append(self.brace(text[j + 3:k - 3]))
+            if self.depth >= MAX_NESTING:   # 너무 깊게 겹친 것은 글자로 둔다
+                out.append(text[j:k])
+            else:
+                self.depth += 1
+                out.append(self.brace(text[j + 3:k - 3]))
+                self.depth -= 1
             i = k
 
     def brace(self, inner):
@@ -117,11 +123,17 @@ class Reader:
             if depth:
                 out.append(text[j:])
                 return "".join(out)
+            if self.depth >= MAX_NESTING:
+                out.append(text[j:k])
+                i = k
+                continue
             inner = text[j + 2:k - 1]
             name, sp, body = inner.partition(" ")
             if not sp:
                 name, body = inner, ""
+            self.depth += 1
             out.append(self.put("i", ["fn", name, self.inline(self.footnotes(body))]))
+            self.depth -= 1
             i = k
 
     # ---------------- 줄 안
@@ -245,13 +257,13 @@ class Reader:
             rows_src.append(buf.strip() + "||")
         rows = []
         for r in rows_src:
-            cells, span = [], 1
+            cells, cols = [], 1
             for p in r[2:-2].split("||"):
                 if p == "":
-                    span += 1
+                    cols += 1
                     continue
-                c = {"h": False, "cs": span, "rs": 1, "al": "", "c": []}
-                span = 1
+                c = {"h": False, "cs": min(cols, 1000), "rs": 1, "al": "", "c": []}
+                cols = 1
                 while True:
                     m = re.match(r"\s*<([^<>\n]*)>", p)
                     if not m:
@@ -259,9 +271,9 @@ class Reader:
                     a = m.group(1).strip()
                     p = p[m.end():]
                     if re.fullmatch(r"-\d+", a):
-                        c["cs"] = int(a[1:])
+                        c["cs"] = span(a[1:])
                     elif re.fullmatch(r"[\^v]?\|\d+", a):
-                        c["rs"] = int(a.split("|")[1])
+                        c["rs"] = span(a.split("|")[1])
                     elif a in (":", "(", ")"):
                         c["al"] = {":": "center", "(": "left", ")": "right"}[a]
                 body = p.strip()
@@ -333,13 +345,15 @@ class Reader:
                 out.extend(self.build_list(items))
                 continue
             m = re.match(r"^>+\s?(.*)$", ln)
-            if m:
+            if m and self.depth < MAX_NESTING:
                 flush()
                 buf = []
                 while i < n and re.match(r"^>", lines[i]):
                     buf.append(re.sub(r"^>\s?", "", lines[i]))
                     i += 1
+                self.depth += 1
                 out.append(["quote", self.blocks("\n".join(buf))])
+                self.depth -= 1
                 continue
             if PH_RE.fullmatch(s) and self.store[int(PH_RE.fullmatch(s).group(1))][0] == "b":
                 flush()

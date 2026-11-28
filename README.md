@@ -105,13 +105,13 @@ python src/cli.py guess 문서.txt
 - `cli.py` — 명령줄.
 - `editor.py` + `preview.py` + `위키나루.pyw` — 창 편집기(tkinter). `tools/` 는 아이콘·exe 만들기, `assets/` 는 아이콘. `preview.py` 는 공통 구조를 화면에 넣을 조각으로 바꾸는 순수 함수.
 - `docs/` — README 에 쓰는 화면 캡처.
-- `tests/` — `python src/tests/test_wikiconv.py`, `test_bulk.py`, `test_editor.py`.
+- `tests/` — `python src/tests/test_wikiconv.py`, `test_bulk.py`, `test_editor.py`, `test_robust.py`.
 
 ## 개발·릴리즈 방법
 
 - **환경:** Python 3.9 이상(표준 라이브러리만 사용, 화면은 `tkinter`), Windows 기준으로 개발합니다. 편집기는 VS Code + Python 확장을 권합니다.
 - **실행:** `python src/위키나루.pyw`
-- **시험:** `python src/tests/test_wikiconv.py` · `python src/tests/test_bulk.py` · `python src/tests/test_editor.py` (화면 시험은 창이 잠깐 뜰 수 있습니다)
+- **시험:** `python src/tests/test_wikiconv.py` · `python src/tests/test_bulk.py` · `python src/tests/test_editor.py` · `python src/tests/test_robust.py` (화면 시험은 창이 잠깐 뜰 수 있습니다)
 - **아이콘·exe:** `python src/tools/make_icon.py` → `python src/tools/build_exe.py` (PyInstaller 필요, 프로젝트 맨 위 폴더에 `위키나루.exe`)
 - **릴리즈 순서:** 시험 통과 확인 → 태그 `vX.Y.Z` → exe 를 **다시 빌드**(코드 수정 뒤에 빌드했는지 확인) → GitHub 릴리즈에 `WikiNaru-vX.Y.Z-windows.exe`(SHA-256 기재)와 선택 항목 `wiki-converter-original-web.zip` 첨부
 - **내 컴퓨터에 남는 것:** 설정 `~/.wiki-naru.json`, 외부 이미지 캐시 임시 폴더 `wikinaru-img`(지워도 다시 만들어집니다)
@@ -147,6 +147,7 @@ python src/cli.py guess 문서.txt
 | v0.5.8 | 렌더링 창의 표를 글자 격자 대신 실제 칸(테두리·줄바꿈)으로 그림 |
 | v0.5.9 | 표의 칸 너비를 글 길이에 맞게 나누고, 창 너비가 바뀌면 다시 나눔 |
 | v0.5.10 | 렌더링 창을 클릭하면 PageUp·PageDown 이 먹고, 표 위에서도 휠로 본문이 내려감 |
+| v0.5.11 | 창이 화면 왼쪽·위로 살짝 나간 채 닫으면 다음부터 시작할 때 오류가 나던 문제 수정. 코드 검토로 찾은 오류 수정: 대량 변환의 저장 위치가 원본이면 덮어쓰던 것, 글자로 읽을 수 없는 파일을 저장하면 망가지던 것, 저장에 실패하면 파일이 비던 것, UTF-16 파일 읽기, 합친 칸 숫자가 크거나 인용·접기가 아주 깊게 겹치면 멈추거나 오류가 나던 것, cp949 마크다운의 대량 변환 글자 깨짐, 빈 값이 있는 오픈나무 DB·제어 문자가 든 제목, 손상된 설정 파일로 시작하지 못하던 것, 문서 속 `//서버` 그림 경로에 접속하던 것 |
 
 ## 남은 과제
 

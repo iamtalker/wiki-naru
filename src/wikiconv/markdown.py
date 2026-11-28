@@ -15,7 +15,7 @@ import json
 import re
 import urllib.parse
 
-from .tree import CAT, Doc, InlineScanner, build_lists, cell_inline, flatten_blocks, merge_text, raw_fallback, text_of, video_from_link, youtube_id, video_label, video_url
+from .tree import CAT, MAX_NESTING, Doc, InlineScanner, build_lists, cell_inline, flatten_blocks, merge_text, raw_fallback, span, text_of, video_from_link, youtube_id, video_label, video_url
 
 MD_BAD = str.maketrans('\\/:*?"<>|#', "＼／：＊？＂＜＞｜＃")
 MD_BACK = str.maketrans("＼／：＊？＂＜＞｜＃", '\\/:*?"<>|#')
@@ -293,6 +293,13 @@ class Reader:
     def __init__(self, title):
         self.title = title
         self.notes = {}
+        self.depth = 0
+
+    def nested(self, lines):
+        self.depth += 1
+        out = self.blocks(lines)
+        self.depth -= 1
+        return out
 
     # ---------------- 줄 안
     def inline(self, s):
@@ -450,15 +457,15 @@ class Reader:
                 out.append(self.tpl(s[2:-2]))
                 i += 1
                 continue
-            if ln.startswith(">"):
+            if ln.startswith(">") and self.depth < MAX_NESTING:
                 flush()
                 buf = []
                 while i < n and lines[i].startswith(">"):
                     buf.append(re.sub(r"^>\s?", "", lines[i]))
                     i += 1
-                out.append(["quote", self.blocks(buf)])
+                out.append(["quote", self.nested(buf)])
                 continue
-            if re.match(r"^\s*<details", ln, re.I):
+            if re.match(r"^\s*<details", ln, re.I) and self.depth < MAX_NESTING:
                 flush()
                 depth, j, buf = 0, i, []
                 while j < n:
@@ -473,7 +480,7 @@ class Reader:
                 body = re.sub(r"</details>\s*$", "", body, flags=re.I)
                 if sm:
                     body = body.replace(sm.group(0), "", 1)
-                out.append(["fold", self.inline(sm.group(1)) if sm else [], self.blocks(body.split("\n"))])
+                out.append(["fold", self.inline(sm.group(1)) if sm else [], self.nested(body.split("\n"))])
                 i = j
                 continue
             if re.match(r"^\s*<table", ln, re.I):
@@ -553,9 +560,9 @@ class Reader:
                     for a in m.group(1).split():
                         a = a[1:]
                         if a.startswith("cs") and a[2:].isdigit():
-                            c["cs"] = int(a[2:])
+                            c["cs"] = span(a[2:])
                         elif a.startswith("rs") and a[2:].isdigit():
-                            c["rs"] = int(a[2:])
+                            c["rs"] = span(a[2:])
                         elif a in ("left", "center", "right"):
                             c["al"] = a
                         elif a == "h":
@@ -564,8 +571,8 @@ class Reader:
                             c["h"] = False
                     raw = raw[m.end():]
                 cm = re.fullmatch(r"\{\{#cell:([A-Za-z0-9+/=]*)\}\}", raw)
-                if cm:
-                    c["b"] = self.blocks(base64.b64decode(cm.group(1)).decode("utf-8", "replace").split("\n"))
+                if cm and self.depth < MAX_NESTING:
+                    c["b"] = self.nested(base64.b64decode(cm.group(1)).decode("utf-8", "replace").split("\n"))
                     c["c"] = flatten_blocks(c["b"])
                 else:
                     c["c"] = self.inline(raw)
@@ -582,8 +589,8 @@ class Reader:
                 cs = re.search(r'colspan="?(\d+)', attrs)
                 rs = re.search(r'rowspan="?(\d+)', attrs)
                 al = re.search(r'align="?(\w+)', attrs)
-                cells.append({"h": tag.lower() == "th", "cs": int(cs.group(1)) if cs else 1,
-                              "rs": int(rs.group(1)) if rs else 1, "al": al.group(1) if al else "",
+                cells.append({"h": tag.lower() == "th", "cs": span(cs.group(1)) if cs else 1,
+                              "rs": span(rs.group(1)) if rs else 1, "al": al.group(1) if al else "",
                               "c": self.inline(body.strip())})
             rows.append(cells)
         cap = re.search(r"<caption>(.*?)</caption>", src, re.I | re.S)

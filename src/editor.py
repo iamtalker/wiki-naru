@@ -58,7 +58,8 @@ FILETYPES = [("위키·마크다운 문서", "*.md *.markdown *.txt *.wiki"), ("
 # ================================================================ 파일 읽기·쓰기 도우미 (화면 없이 시험할 수 있게 분리)
 def decode_file(data):
     """바이트 → (글, 인코딩, 줄바꿈). 글은 항상 \\n 줄바꿈."""
-    for enc in ("utf-8-sig", "cp949"):
+    utf16 = data.startswith((b"\xff\xfe", b"\xfe\xff"))   # 메모장의 '유니코드' 저장
+    for enc in (("utf-16",) if utf16 else ("utf-8-sig", "cp949")):
         try:
             text = data.decode(enc)
             break
@@ -75,7 +76,25 @@ def encode_file(text, enc="utf-8", nl="\n"):
     try:
         return text.encode(enc)
     except UnicodeEncodeError:
-        return text.encode("utf-8")
+        return text.encode("utf-8", "replace")
+
+
+def is_lossy(data, text):
+    """글자로 읽지 못해 바꿔 넣은 곳이 있는가(그대로 저장하면 원래 파일이 망가진다)."""
+    return "\ufffd" in text and "\ufffd".encode("utf-8") not in data and not data.startswith((b"\xff\xfe", b"\xfe\xff"))
+
+
+def write_file(path, data):
+    """임시 파일에 다 쓴 다음 바꿔치기한다(쓰다가 실패해도 원래 파일이 비지 않게)."""
+    path = os.path.realpath(path)
+    tmp = path + ".wikinaru-tmp"
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
 def detect_format(text, path=""):
@@ -348,7 +367,16 @@ def load_settings():
         try:
             with open(path, encoding="utf-8") as f:
                 d = json.load(f)
-            return d if isinstance(d, dict) else {}
+            if not isinstance(d, dict):
+                return {}
+            for k in ("left", "right", "view"):    # 손상된 설정값이 있어도 시작은 되게
+                if k in d and not isinstance(d[k], str):
+                    del d[k]
+            try:
+                d["size"] = int(d.get("size") or 11)
+            except (TypeError, ValueError, OverflowError):
+                d["size"] = 11
+            return d
         except (OSError, ValueError):
             continue
     return {}
@@ -716,6 +744,7 @@ def run_gui(argv=None, loop=True):
             self.root = root
             self.path, self.enc, self.nl = None, "utf-8", "\n"
             self.file_fmt = None   # 파일 자신의 문법(열 때 짐작). 저장은 패널 선택과 상관없이 이 문법으로
+            self.lossy = False
             self.src_text, self.src_fmt = "", "markdown"      # 문서의 기준 글(마지막으로 쓴 패널의 글)과 그 문법
             self.saved_text, self.saved_fmt, self.dirty = "", "markdown", False
             self.after_id, self.pending = None, None
@@ -1301,6 +1330,8 @@ def run_gui(argv=None, loop=True):
             """패널의 드롭박스 값을 바꾼다. 문법이면 기준 글을 그 문법으로 바꿔 보여 주고, 렌더링이면 읽기 전용 모양을 보여 준다."""
             self.flush()
             self.assign_mode(p, mode)
+            if p.editable():
+                self.active = p
             if self.view_mode.get() != "split":     # 크게 보는 중에 고르면 그 종류의 보기 모드로
                 self.view_mode.set("source" if p.editable() else "preview")
                 self.apply_view_mode(persist=False)
@@ -1395,7 +1426,8 @@ def run_gui(argv=None, loop=True):
                     if gen != self.gen or key != self.key():
                         continue
                     if err:
-                        self.update_status("변환 오류: " + err)
+                        self.polling = False
+                        return self.update_status("변환 오류: " + err)
                     else:
                         self._c = c
                         self.raw = c["raw"]
@@ -1542,7 +1574,7 @@ def run_gui(argv=None, loop=True):
             """그림으로 보여 준다: 같은 폴더의 그림 파일, 또는 http(s) 외부 주소(옵션). 안 되면 글자 칩으로 남는다."""
             if re.match(r"(?i)^https?://", src):
                 path = self.remote_image(src)
-            elif not self.path or re.match(r"(?i)^[a-z][a-z0-9+.-]*:", src):
+            elif not self.path or re.match(r"(?i)^([a-z][a-z0-9+.-]*:|[\\/]{2})", src):   # //서버·\\서버 는 열지 않는다
                 return False
             else:
                 base = os.path.dirname(self.path)
@@ -1712,7 +1744,7 @@ def run_gui(argv=None, loop=True):
 
         def new(self):
             if self.confirm_discard():
-                self.enc, self.nl = "utf-8", "\n"
+                self.enc, self.nl, self.lossy = "utf-8", "\n", False
                 self.load("", self.src_fmt, None)
 
         def open_dialog(self):
@@ -1727,15 +1759,20 @@ def run_gui(argv=None, loop=True):
                 return
             try:
                 with open(path, "rb") as f:
-                    text, self.enc, self.nl = decode_file(f.read())
+                    data = f.read()
             except OSError as e:
                 messagebox.showerror(APP, f"파일을 열지 못했습니다:\n{e}")
                 return
+            text, self.enc, self.nl = decode_file(data)
             self.load(text, detect_format(text, path), os.path.abspath(path))
+            self.lossy = is_lossy(data, text)
+            if self.lossy:
+                messagebox.showwarning(APP, "글자로 읽을 수 없는 부분이 있습니다(글 파일이 아니거나 다른 인코딩).\n"
+                                            "원본을 지키기 위해 저장할 때는 다른 이름을 묻습니다.")
 
         def save(self):
             self.flush()
-            if not self.path:
+            if not self.path or self.lossy:
                 return self.save_as()
             return self.write(self.path)
 
@@ -1747,14 +1784,16 @@ def run_gui(argv=None, loop=True):
 
         def write(self, path):
             fmt = self.file_fmt or self.src_fmt          # 파일은 자기 문법으로 저장(패널이 다른 문법이어도)
+            if self.lossy and self.path and os.path.abspath(path) == self.path:
+                messagebox.showerror(APP, "원본이 망가질 수 있어 같은 파일에는 저장하지 않습니다. 다른 이름을 고르세요.")
+                return False
             try:
-                text = self.converted(fmt)[0]
-                with open(path, "wb") as f:
-                    f.write(encode_file(text, self.enc, self.nl))
-            except OSError as e:
+                write_file(path, encode_file(self.converted(fmt)[0], self.enc, self.nl))
+            except Exception as e:  # noqa: BLE001
                 messagebox.showerror(APP, f"저장하지 못했습니다:\n{e}")
                 return False
             self.path = os.path.abspath(path)
+            self.lossy = False
             self.file_fmt = fmt
             self.saved_text, self.saved_fmt, self.dirty = self.src_text, self.src_fmt, False
             self.update_title()
@@ -1762,6 +1801,10 @@ def run_gui(argv=None, loop=True):
             return True
 
         def quit(self):
+            bulk_dlg = getattr(self, "bulk", None)
+            if bulk_dlg is not None and bulk_dlg.running and not messagebox.askyesno(
+                    APP, "대량 변환이 아직 끝나지 않았습니다. 중단하고 끝낼까요?"):
+                return
             if self.confirm_discard():
                 self.save_ui_state(window=True)
                 self.root.destroy()

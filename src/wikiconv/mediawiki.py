@@ -2,7 +2,7 @@
 import html
 import re
 
-from .tree import CAT, TPL, Doc, InlineScanner, build_lists, flatten_blocks, merge_text, raw_fallback, text_of, video_from_link, video_label, video_url
+from .tree import CAT, TPL, Doc, InlineScanner, build_lists, flatten_blocks, merge_text, raw_fallback, span, text_of, video_from_link, video_label, video_url
 
 PH = "\x00"
 PH_RE = re.compile(PH + r"(\d+)" + PH)
@@ -204,7 +204,7 @@ class Reader:
                     cs = re.search(r'colspan\s*=\s*"?(\d+)', attrs)
                     rs = re.search(r'rowspan\s*=\s*"?(\d+)', attrs)
                     al = re.search(r"text-align:\s*(\w+)", attrs) or re.search(r'align\s*=\s*"?(\w+)', attrs)
-                    cur.append({"h": head, "cs": int(cs.group(1)) if cs else 1, "rs": int(rs.group(1)) if rs else 1,
+                    cur.append({"h": head, "cs": span(cs.group(1)) if cs else 1, "rs": span(rs.group(1)) if rs else 1,
                                 "al": al.group(1) if al else "", "_src": [content.strip()]})
             elif cur:  # 칸 내용이 여러 줄
                 cur[-1].setdefault("_src", []).append(ln)
